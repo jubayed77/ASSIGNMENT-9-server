@@ -25,6 +25,10 @@ const db = mongoClient.db("mentor-lagbe")
 const MentorCollection = db.collection("mentor-tuition-post")
 const ApplicationCollection = db.collection("tuition-applications")
 
+// Free plan limits
+const FREE_MENTOR_POST_LIMIT = 16
+const FREE_STUDENT_BOOKMARK_LIMIT = 2
+
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
@@ -100,9 +104,44 @@ async function buildApplicationFilter(queryParams) {
 }
 
 
-// POST http://localhost:8000/mentor-tuition-post
+// ============================================
+// POST /mentor-tuition-post  (UPDATED: 16 post limit for free mentor)
+// ============================================
 app.post("/mentor-tuition-post", async (req, res) => {
-  const result = await MentorCollection.insertOne(req.body)
+  const mentorEmail = req.body.tutorEmail || req.body.mentorEmail || req.body.email
+
+  if (mentorEmail) {
+    const user = await db.collection("user").findOne({
+      email: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" },
+    })
+
+    const plan = user?.plan || "free"
+
+    if (plan !== "pro") {
+      const count = await MentorCollection.countDocuments({
+        $or: [
+          { tutorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
+          { mentorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
+        ],
+      })
+
+      if (count >= FREE_MENTOR_POST_LIMIT) {
+        return res.status(403).send({
+          success: false,
+          message: `Free plan limit reached (${count}/${FREE_MENTOR_POST_LIMIT}). Upgrade to Pro to post unlimited tuitions.`,
+        })
+      }
+    }
+  }
+
+  const data = {
+    ...req.body,
+    approvalStatus: req.body.approvalStatus || "pending",
+    isActive: req.body.isActive ?? true,
+    createdAt: req.body.createdAt || new Date().toISOString(),
+  }
+
+  const result = await MentorCollection.insertOne(data)
   res.send(result)
 })
 
@@ -130,6 +169,84 @@ app.delete("/mentor-tuition-post/:id", async (req, res) => {
     _id: new ObjectId(req.params.id),
   })
   res.send(result)
+})
+
+
+// ============================================
+// BOOKMARK APIs (NEW: 2 bookmark limit for free student)
+// ============================================
+
+// POST http://localhost:8000/bookmarks
+// body: { studentEmail, tuitionId }
+app.post("/bookmarks", async (req, res) => {
+  const { studentEmail, tuitionId } = req.body
+
+  const user = await db.collection("user").findOne({
+    email: { $regex: `^${escapeRegex(String(studentEmail).trim())}$`, $options: "i" },
+  })
+
+  const plan = user?.plan || "free"
+  const existing = Array.isArray(user?.bookmarkedTuitions) ? user.bookmarkedTuitions : []
+
+  // Already bookmarked
+  if (existing.includes(String(tuitionId))) {
+    return res.send({ success: true, message: "Already bookmarked", bookmarks: existing })
+  }
+
+  // Free plan limit check
+  if (plan !== "pro" && existing.length >= FREE_STUDENT_BOOKMARK_LIMIT) {
+    return res.status(403).send({
+      success: false,
+      message: `Free plan limit reached (${existing.length}/${FREE_STUDENT_BOOKMARK_LIMIT}). Upgrade to Pro for unlimited bookmarks.`,
+    })
+  }
+
+  await db.collection("user").updateOne(
+    { _id: user._id },
+    { $addToSet: { bookmarkedTuitions: String(tuitionId) } }
+  )
+
+  res.send({ success: true, message: "Bookmarked successfully" })
+})
+
+
+// GET http://localhost:8000/bookmarks?studentEmail=...
+app.get("/bookmarks", async (req, res) => {
+  const { studentEmail } = req.query
+
+  const user = await db.collection("user").findOne({
+    email: { $regex: `^${escapeRegex(String(studentEmail).trim())}$`, $options: "i" },
+  })
+
+  const ids = (user?.bookmarkedTuitions || [])
+    .filter((id) => ObjectId.isValid(id))
+    .map((id) => new ObjectId(id))
+
+  const tuitions = ids.length
+    ? await MentorCollection.find({ _id: { $in: ids } }).toArray()
+    : []
+
+  res.send({
+    plan: user?.plan || "free",
+    limit: user?.plan === "pro" ? null : FREE_STUDENT_BOOKMARK_LIMIT,
+    used: (user?.bookmarkedTuitions || []).length,
+    isPremium: user?.plan === "pro",
+    tuitions,
+  })
+})
+
+
+// DELETE http://localhost:8000/bookmarks?studentEmail=...&tuitionId=...
+app.delete("/bookmarks", async (req, res) => {
+  const studentEmail = req.query.studentEmail || req.body.studentEmail
+  const tuitionId = req.query.tuitionId || req.body.tuitionId
+
+  await db.collection("user").updateOne(
+    { email: { $regex: `^${escapeRegex(String(studentEmail).trim())}$`, $options: "i" } },
+    { $pull: { bookmarkedTuitions: String(tuitionId) } }
+  )
+
+  res.send({ success: true, message: "Bookmark removed" })
 })
 
 
