@@ -34,20 +34,14 @@ const ApplicationCollection = db.collection("tuition-applications")
 const PaymentCollection = db.collection("payments")
 const UserCollection = db.collection("user")
 
-// ফ্রি প্ল্যানের লিমিট
 const FREE_MENTOR_POST_LIMIT = 16
 const FREE_STUDENT_BOOKMARK_LIMIT = 2
 
-// regex special character এস্কেপ করার হেল্পার
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-
-import { createRemoteJWKSet, jwtVerify } from "jose"
-
-// ---------------- General Token Verify Middleware ----------------
-
+// ─── JWT Verify Middleware ────────────────────
 
 const verifyToken = async (req, res, next) => {
   const authHeader = req.headers.authorization
@@ -55,7 +49,6 @@ const verifyToken = async (req, res, next) => {
   if (!authHeader) {
     return res.status(401).send({ msg: "Unauthorized" })
   }
-
 
   const token = authHeader.split(" ")[1]
 
@@ -69,44 +62,19 @@ const verifyToken = async (req, res, next) => {
     )
 
     const { payload } = await jwtVerify(token, JWKS)
-
-    console.log(payload)
-    req.user = payload  // ❗ এটা যোগ করতে হবে
+    req.user = payload
     next()
   } catch (error) {
     return res.status(401).send({ msg: "Invalid or expired token" })
   }
 }
 
+// ─── Application Filter Helper ─────────────────
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// অ্যাপ্লিকেশন খোঁজার জন্য ফিল্টার বানানোর হেল্পার (সিম্পল)
 async function buildApplicationFilter(query) {
   const { mentorEmail, studentEmail, tuitionId, status, mentorId, studentId } = query
   const filter = {}
 
-  // ১. স্টুডেন্ট ফিল্টার
   if (studentEmail) {
     filter.studentEmail = {
       $regex: `^${escapeRegex(String(studentEmail).trim())}$`,
@@ -114,12 +82,9 @@ async function buildApplicationFilter(query) {
     }
   }
   if (studentId) filter.studentId = String(studentId)
-
-  // ২. tuitionId ও status
   if (tuitionId) filter.tuitionId = String(tuitionId)
   if (status) filter.status = String(status)
 
-  // ৩. মেন্টর ফিল্টার — মেন্টরের সব টিউশন বের করে সেগুলোর অ্যাপ্লিকেশন দেখাও
   if (mentorEmail || mentorId) {
     const tuitionFilter = {}
     if (mentorEmail) {
@@ -138,15 +103,13 @@ async function buildApplicationFilter(query) {
   return filter
 }
 
-// ===================== Users =====================
+// ===================== Users (Admin — পরে verifyAdmin বসবে) =====================
 
-// GET /users
 app.get("/users", async (req, res) => {
   const result = await UserCollection.find().toArray()
   res.send(result)
 })
 
-// PUT /users/:id — admin role আপডেট
 app.put("/users/:id", async (req, res) => {
   const result = await UserCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
@@ -155,7 +118,6 @@ app.put("/users/:id", async (req, res) => {
   res.send(result)
 })
 
-// DELETE /users/:id
 app.delete("/users/:id", async (req, res) => {
   const result = await UserCollection.deleteOne({
     _id: new ObjectId(req.params.id),
@@ -165,38 +127,51 @@ app.delete("/users/:id", async (req, res) => {
 
 // ===================== Mentor Tuition Posts =====================
 
-// POST /mentor-tuition-post
-app.post("/mentor-tuition-post", async (req, res) => {
-  const mentorEmail = req.body.mentorEmail || req.body.tutorEmail || req.body.email
+// পাবলিক: সব টিউশন
+app.get("/mentor-tuition-post", async (req, res) => {
+  const result = await MentorCollection.find().toArray()
+  res.send(result)
+})
 
-  if (mentorEmail) {
-    // ইউজারের প্ল্যান চেক
-    const user = await UserCollection.findOne({
-      email: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" },
+// পাবলিক: একটি টিউশন
+app.get("/mentor-tuition-post/:id", async (req, res) => {
+  const result = await MentorCollection.findOne({
+    _id: new ObjectId(req.params.id),
+  })
+  res.send(result)
+})
+
+// লগইন লাগবে: নতুন টিউশন পোস্ট
+app.post("/mentor-tuition-post", verifyToken, async (req, res) => {
+  const mentorEmail =
+    req.body.mentorEmail || req.body.tutorEmail || req.user.email
+
+  // প্ল্যান ও লিমিট চেক
+  const user = await UserCollection.findOne({
+    email: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" },
+  })
+
+  const plan = user?.plan || "free"
+
+  if (plan !== "pro") {
+    const count = await MentorCollection.countDocuments({
+      $or: [
+        { mentorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
+        { tutorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
+      ],
     })
 
-    const plan = user?.plan || "free"
-
-    // ফ্রি প্ল্যানের লিমিট চেক
-    if (plan !== "pro") {
-      const count = await MentorCollection.countDocuments({
-        $or: [
-          { mentorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
-          { tutorEmail: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" } },
-        ],
+    if (count >= FREE_MENTOR_POST_LIMIT) {
+      return res.status(403).send({
+        success: false,
+        message: `Free plan limit reached (${count}/${FREE_MENTOR_POST_LIMIT}). Upgrade to Pro to post unlimited tuitions.`,
       })
-
-      if (count >= FREE_MENTOR_POST_LIMIT) {
-        return res.status(403).send({
-          success: false,
-          message: `Free plan limit reached (${count}/${FREE_MENTOR_POST_LIMIT}). Upgrade to Pro to post unlimited tuitions.`,
-        })
-      }
     }
   }
 
   const data = {
     ...req.body,
+    mentorEmail,
     approvalStatus: req.body.approvalStatus || "pending",
     isActive: req.body.isActive ?? true,
     createdAt: req.body.createdAt || new Date().toISOString(),
@@ -206,22 +181,8 @@ app.post("/mentor-tuition-post", async (req, res) => {
   res.send(result)
 })
 
-// GET /mentor-tuition-post — সব টিউশন
-app.get("/mentor-tuition-post", async (req, res) => {
-  const result = await MentorCollection.find().toArray()
-  res.send(result)
-})
-
-// GET /mentor-tuition-post/:id — একটি টিউশন (Details পেজের জন্য)
-app.get("/mentor-tuition-post/:id", async (req, res) => {
-  const result = await MentorCollection.findOne({
-    _id: new ObjectId(req.params.id),
-  })
-  res.send(result)
-})
-
-// PUT /mentor-tuition-post/:id
-app.put("/mentor-tuition-post/:id", async (req, res) => {
+// লগইন লাগবে: টিউশন আপডেট
+app.put("/mentor-tuition-post/:id", verifyToken, async (req, res) => {
   const result = await MentorCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
     { $set: req.body }
@@ -229,19 +190,19 @@ app.put("/mentor-tuition-post/:id", async (req, res) => {
   res.send(result)
 })
 
-// DELETE /mentor-tuition-post/:id
-app.delete("/mentor-tuition-post/:id", async (req, res) => {
+// লগইন লাগবে: টিউশন ডিলিট
+app.delete("/mentor-tuition-post/:id", verifyToken, async (req, res) => {
   const result = await MentorCollection.deleteOne({
     _id: new ObjectId(req.params.id),
   })
   res.send(result)
 })
 
-// ===================== Bookmarks =====================
+// ===================== Bookmarks (Logged-in) =====================
 
-// POST /bookmarks
-app.post("/bookmarks", async (req, res) => {
-  const { studentEmail, tuitionId } = req.body
+app.post("/bookmarks", verifyToken, async (req, res) => {
+  const studentEmail = req.body.studentEmail || req.user.email
+  const { tuitionId } = req.body
 
   const user = await UserCollection.findOne({
     email: { $regex: `^${escapeRegex(String(studentEmail).trim())}$`, $options: "i" },
@@ -250,12 +211,10 @@ app.post("/bookmarks", async (req, res) => {
   const plan = user?.plan || "free"
   const existing = Array.isArray(user?.bookmarkedTuitions) ? user.bookmarkedTuitions : []
 
-  // আগে থেকেই বুকমার্ক করা আছে?
   if (existing.includes(String(tuitionId))) {
     return res.send({ success: true, message: "Already bookmarked", bookmarks: existing })
   }
 
-  // ফ্রি স্টুডেন্টের লিমিট চেক
   if (plan !== "pro" && existing.length >= FREE_STUDENT_BOOKMARK_LIMIT) {
     return res.status(403).send({
       success: false,
@@ -271,9 +230,8 @@ app.post("/bookmarks", async (req, res) => {
   res.send({ success: true, message: "Bookmarked successfully" })
 })
 
-// GET /bookmarks?studentEmail=...
-app.get("/bookmarks", async (req, res) => {
-  const { studentEmail } = req.query
+app.get("/bookmarks", verifyToken, async (req, res) => {
+  const studentEmail = req.query.studentEmail || req.user.email
 
   const user = await UserCollection.findOne({
     email: { $regex: `^${escapeRegex(String(studentEmail).trim())}$`, $options: "i" },
@@ -296,9 +254,8 @@ app.get("/bookmarks", async (req, res) => {
   })
 })
 
-// DELETE /bookmarks?studentEmail=...&tuitionId=...
-app.delete("/bookmarks", async (req, res) => {
-  const studentEmail = req.query.studentEmail || req.body.studentEmail
+app.delete("/bookmarks", verifyToken, async (req, res) => {
+  const studentEmail = req.query.studentEmail || req.body.studentEmail || req.user.email
   const tuitionId = req.query.tuitionId || req.body.tuitionId
 
   await UserCollection.updateOne(
@@ -309,12 +266,12 @@ app.delete("/bookmarks", async (req, res) => {
   res.send({ success: true, message: "Bookmark removed" })
 })
 
-// ===================== Applications =====================
+// ===================== Applications (Logged-in) =====================
 
-// POST /tuition-apply
-app.post("/tuition-apply", async (req, res) => {
+app.post("/tuition-apply", verifyToken, async (req, res) => {
   const data = {
     ...req.body,
+    studentEmail: req.body.studentEmail || req.user.email,
     status: "pending",
     createdAt: new Date().toISOString(),
   }
@@ -322,8 +279,7 @@ app.post("/tuition-apply", async (req, res) => {
   res.send(result)
 })
 
-// GET /tuition-apply
-app.get("/tuition-apply", async (req, res) => {
+app.get("/tuition-apply", verifyToken, async (req, res) => {
   const filter = await buildApplicationFilter(req.query)
   const result = await ApplicationCollection.find(filter)
     .sort({ createdAt: -1 })
@@ -331,8 +287,7 @@ app.get("/tuition-apply", async (req, res) => {
   res.send(result)
 })
 
-// PUT /tuition-apply/:id — status আপডেট
-app.put("/tuition-apply/:id", async (req, res) => {
+app.put("/tuition-apply/:id", verifyToken, async (req, res) => {
   const { status } = req.body
   const result = await ApplicationCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
@@ -341,8 +296,7 @@ app.put("/tuition-apply/:id", async (req, res) => {
   res.send(result)
 })
 
-// DELETE /tuition-apply/:id
-app.delete("/tuition-apply/:id", async (req, res) => {
+app.delete("/tuition-apply/:id", verifyToken, async (req, res) => {
   const result = await ApplicationCollection.deleteOne({
     _id: new ObjectId(req.params.id),
   })
@@ -351,9 +305,10 @@ app.delete("/tuition-apply/:id", async (req, res) => {
 
 // ---- Compatibility aliases (/applications) ----
 
-app.post("/applications", async (req, res) => {
+app.post("/applications", verifyToken, async (req, res) => {
   const data = {
     ...req.body,
+    studentEmail: req.body.studentEmail || req.user.email,
     status: req.body?.status || "pending",
     createdAt: req.body?.createdAt || new Date().toISOString(),
   }
@@ -361,7 +316,7 @@ app.post("/applications", async (req, res) => {
   res.send(result)
 })
 
-app.get("/applications", async (req, res) => {
+app.get("/applications", verifyToken, async (req, res) => {
   const filter = await buildApplicationFilter(req.query)
   const result = await ApplicationCollection.find(filter)
     .sort({ createdAt: -1 })
@@ -369,7 +324,7 @@ app.get("/applications", async (req, res) => {
   res.send(result)
 })
 
-app.put("/applications/:id", async (req, res) => {
+app.put("/applications/:id", verifyToken, async (req, res) => {
   const { status } = req.body
   const result = await ApplicationCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
@@ -380,8 +335,8 @@ app.put("/applications/:id", async (req, res) => {
 
 // ===================== Payments =====================
 
-// POST /payments/checkout-verify
-app.post("/payments/checkout-verify", async (req, res) => {
+// লগইন লাগবে: পেমেন্ট ভেরিফাই
+app.post("/payments/checkout-verify", verifyToken, async (req, res) => {
   const { sessionId } = req.body
 
   if (!sessionId) {
@@ -399,23 +354,19 @@ app.post("/payments/checkout-verify", async (req, res) => {
     currency,
   } = session
 
-  // ১. পেমেন্ট সফল কি না
   if (status !== "complete" || payment_status !== "paid") {
     return res.send({ success: false, message: "Payment verification failed" })
   }
 
-  // ২. আগে ভেরিফাই হয়েছে কি না
   const existingPayment = await PaymentCollection.findOne({ sessionId })
   if (existingPayment) {
     return res.send({ success: false, message: "Payment already verified" })
   }
 
-  // ৩. metadata.userId ঠিক আছে কি না
   if (!metadata?.userId || !ObjectId.isValid(metadata.userId)) {
     return res.status(400).send({ success: false, message: "Invalid userId in metadata" })
   }
 
-  // ৪. পেমেন্ট রেকর্ড বানাও
   const payment = {
     sessionId,
     stripeSessionId: sessionId,
@@ -437,7 +388,6 @@ app.post("/payments/checkout-verify", async (req, res) => {
 
   const result = await PaymentCollection.insertOne(payment)
 
-  // ৫. ইউজারকে Pro বানাও
   const updateResult = await UserCollection.updateOne(
     { _id: new ObjectId(metadata.userId) },
     { $set: { plan: "pro", premium: true } }
@@ -446,9 +396,9 @@ app.post("/payments/checkout-verify", async (req, res) => {
   res.send({ success: true, result, updateResult })
 })
 
-// GET /payments/my?email=...
-app.get("/payments/my", async (req, res) => {
-  const { email } = req.query
+
+app.get("/payments/my", verifyToken, async (req, res) => {
+  const email = req.query.email || req.user.email
 
   const payments = await PaymentCollection.find({
     $or: [
@@ -462,7 +412,7 @@ app.get("/payments/my", async (req, res) => {
   res.send({ success: true, payments })
 })
 
-// GET /payments — admin সব দেখবে
+
 app.get("/payments", async (req, res) => {
   const payments = await PaymentCollection.find().sort({ paidAt: -1 }).toArray()
   res.send({ success: true, payments })
