@@ -58,7 +58,7 @@ const verifyToken = async (req, res, next) => {
 
   try {
     const JWKS = createRemoteJWKSet(
-      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`)
+      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`),
     )
 
     const { payload } = await jwtVerify(token, JWKS)
@@ -68,6 +68,59 @@ const verifyToken = async (req, res, next) => {
     return res.status(401).send({ msg: "Invalid or expired token" })
   }
 }
+
+
+
+
+// ---------------- Admin Middleware ----------------
+const verifyAdmin = async (req, res, next) => {
+  const authHeader = req.headers.authorization
+
+  if (!authHeader) {
+    return res.status(401).send({ msg: "Unauthorized!" })
+  }
+
+  const token = authHeader.split(" ")[1]
+
+  if (!token) {
+    return res.status(401).send({ msg: "Unauthorized!" })
+  }
+
+  try {
+    const JWKS = createRemoteJWKSet(
+      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`)
+    )
+
+    const { payload } = await jwtVerify(token, JWKS)
+
+    // শুধুমাত্র admin রোল থাকলে অনুমতি
+    if (payload.role !== "admin") {
+      return res.status(403).send({
+        msg: "আপনি অ্যাডমিন নন! এই কাজটি করার অনুমতি আপনার নেই।",
+      })
+    }
+
+    req.user = payload
+    next()
+  } catch (error) {
+    return res.status(401).send({ msg: "Invalid or expired token" })
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ─── Application Filter Helper ─────────────────
 
@@ -134,7 +187,7 @@ app.get("/mentor-tuition-post", async (req, res) => {
 })
 
 // পাবলিক: একটি টিউশন
-app.get("/mentor-tuition-post/:id", async (req, res) => {
+app.get("/mentor-tuition-post/:id",verifyToken, async (req, res) => {
   const result = await MentorCollection.findOne({
     _id: new ObjectId(req.params.id),
   })
