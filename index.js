@@ -33,6 +33,7 @@ const MentorCollection = db.collection("mentor-tuition-post")
 const ApplicationCollection = db.collection("tuition-applications")
 const PaymentCollection = db.collection("payments")
 const UserCollection = db.collection("user")
+const RatingCollection = db.collection("ratings")
 
 const FREE_MENTOR_POST_LIMIT = 16
 const FREE_STUDENT_BOOKMARK_LIMIT = 2
@@ -58,7 +59,7 @@ const verifyToken = async (req, res, next) => {
 
   try {
     const JWKS = createRemoteJWKSet(
-      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`),
+      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`)
     )
 
     const { payload } = await jwtVerify(token, JWKS)
@@ -69,10 +70,8 @@ const verifyToken = async (req, res, next) => {
   }
 }
 
+// ─── Admin Middleware ────────────────────
 
-
-
-// ---------------- Admin Middleware ----------------
 const verifyAdmin = async (req, res, next) => {
   const authHeader = req.headers.authorization
 
@@ -93,7 +92,6 @@ const verifyAdmin = async (req, res, next) => {
 
     const { payload } = await jwtVerify(token, JWKS)
 
-    // শুধুমাত্র admin রোল থাকলে অনুমতি
     if (payload.role !== "admin") {
       return res.status(403).send({
         msg: "আপনি অ্যাডমিন নন! এই কাজটি করার অনুমতি আপনার নেই।",
@@ -106,21 +104,6 @@ const verifyAdmin = async (req, res, next) => {
     return res.status(401).send({ msg: "Invalid or expired token" })
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ─── Application Filter Helper ─────────────────
 
@@ -156,14 +139,14 @@ async function buildApplicationFilter(query) {
   return filter
 }
 
-// ===================== Users (Admin — পরে verifyAdmin বসবে) =====================
+// ===================== Users (Admin only) =====================
 
-app.get("/users", async (req, res) => {
+app.get("/users", verifyAdmin, async (req, res) => {
   const result = await UserCollection.find().toArray()
   res.send(result)
 })
 
-app.put("/users/:id", async (req, res) => {
+app.put("/users/:id", verifyAdmin, async (req, res) => {
   const result = await UserCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
     { $set: req.body }
@@ -171,7 +154,7 @@ app.put("/users/:id", async (req, res) => {
   res.send(result)
 })
 
-app.delete("/users/:id", async (req, res) => {
+app.delete("/users/:id", verifyAdmin, async (req, res) => {
   const result = await UserCollection.deleteOne({
     _id: new ObjectId(req.params.id),
   })
@@ -186,8 +169,8 @@ app.get("/mentor-tuition-post", async (req, res) => {
   res.send(result)
 })
 
-// পাবলিক: একটি টিউশন
-app.get("/mentor-tuition-post/:id",verifyToken, async (req, res) => {
+// পাবলিক: একটি টিউশন (Details পেজের জন্য)
+app.get("/mentor-tuition-post/:id", async (req, res) => {
   const result = await MentorCollection.findOne({
     _id: new ObjectId(req.params.id),
   })
@@ -199,7 +182,6 @@ app.post("/mentor-tuition-post", verifyToken, async (req, res) => {
   const mentorEmail =
     req.body.mentorEmail || req.body.tutorEmail || req.user.email
 
-  // প্ল্যান ও লিমিট চেক
   const user = await UserCollection.findOne({
     email: { $regex: `^${escapeRegex(String(mentorEmail).trim())}$`, $options: "i" },
   })
@@ -332,7 +314,8 @@ app.post("/tuition-apply", verifyToken, async (req, res) => {
   res.send(result)
 })
 
-app.get("/tuition-apply", verifyToken, async (req, res) => {
+// পাবলিক: সব applications (Most Popular count-এর জন্য)
+app.get("/tuition-apply", async (req, res) => {
   const filter = await buildApplicationFilter(req.query)
   const result = await ApplicationCollection.find(filter)
     .sort({ createdAt: -1 })
@@ -388,7 +371,6 @@ app.put("/applications/:id", verifyToken, async (req, res) => {
 
 // ===================== Payments =====================
 
-// লগইন লাগবে: পেমেন্ট ভেরিফাই
 app.post("/payments/checkout-verify", verifyToken, async (req, res) => {
   const { sessionId } = req.body
 
@@ -449,7 +431,6 @@ app.post("/payments/checkout-verify", verifyToken, async (req, res) => {
   res.send({ success: true, result, updateResult })
 })
 
-
 app.get("/payments/my", verifyToken, async (req, res) => {
   const email = req.query.email || req.user.email
 
@@ -465,12 +446,139 @@ app.get("/payments/my", verifyToken, async (req, res) => {
   res.send({ success: true, payments })
 })
 
-
-app.get("/payments", async (req, res) => {
+// Admin only: সব পেমেন্ট
+app.get("/payments", verifyAdmin, async (req, res) => {
   const payments = await PaymentCollection.find().sort({ paidAt: -1 }).toArray()
   res.send({ success: true, payments })
 })
 
+// ===================== Ratings =====================
+
+// পাবলিক: সব ratings বা একটি tuition-এর ratings
+app.get("/ratings", async (req, res) => {
+  try {
+    const tuitionId = String(req.query.tuitionId || "").trim()
+    const filter = tuitionId ? { tuitionId } : {}
+
+    const ratings = await RatingCollection.find(filter)
+      .sort({ createdAt: -1 })
+      .toArray()
+
+    const count = ratings.length
+    const avg =
+      count > 0
+        ? ratings.reduce((sum, item) => sum + (Number(item.rating) || 0), 0) / count
+        : 0
+
+    res.send({
+      ratings: ratings.map((r) => ({ ...r, _id: r._id?.toString() })),
+      avgRating: Number(avg.toFixed(2)),
+      count,
+    })
+  } catch (error) {
+    console.log("GET /ratings error:", error)
+    res.status(500).send({ error: "Failed to fetch ratings" })
+  }
+})
+
+// লগইন লাগবে: rating তৈরি/আপডেট
+app.post("/ratings", verifyToken, async (req, res) => {
+  try {
+    const { tuitionId, rating, comment, reviewerName, reviewerEmail, reviewerId } =
+      req.body || {}
+
+    const cleanTuitionId = String(tuitionId || "").trim()
+    const cleanRating = Number(rating)
+    const cleanComment = typeof comment === "string" ? comment.trim() : ""
+    const cleanReviewerName =
+      typeof reviewerName === "string" ? reviewerName.trim() : "Anonymous"
+    const cleanReviewerEmail =
+      typeof reviewerEmail === "string" ? reviewerEmail.trim().toLowerCase() : ""
+
+    // reviewerId — body থেকে, না থাকলে টোকেনের sub/email থেকে
+    const cleanReviewerId =
+      (typeof reviewerId === "string" && reviewerId.trim()) ||
+      req.user?.sub ||
+      req.user?.email ||
+      ""
+
+    if (!cleanTuitionId) {
+      return res.status(400).send({ success: false, error: "tuitionId is required" })
+    }
+
+    if (!Number.isInteger(cleanRating) || cleanRating < 1 || cleanRating > 5) {
+      return res
+        .status(400)
+        .send({ success: false, error: "rating must be an integer between 1 and 5" })
+    }
+
+    if (cleanReviewerId) {
+      const existing = await RatingCollection.findOne({
+        tuitionId: cleanTuitionId,
+        reviewerId: cleanReviewerId,
+      })
+
+      if (existing) {
+        await RatingCollection.updateOne(
+          { _id: existing._id },
+          {
+            $set: {
+              rating: cleanRating,
+              comment: cleanComment,
+              reviewerName: cleanReviewerName,
+              reviewerEmail: cleanReviewerEmail,
+              updatedAt: new Date().toISOString(),
+            },
+          }
+        )
+
+        return res.send({ success: true, updated: true })
+      }
+    }
+
+    const doc = {
+      tuitionId: cleanTuitionId,
+      rating: cleanRating,
+      comment: cleanComment,
+      reviewerName: cleanReviewerName,
+      reviewerEmail: cleanReviewerEmail,
+      reviewerId: cleanReviewerId,
+      createdAt: new Date().toISOString(),
+    }
+
+    const result = await RatingCollection.insertOne(doc)
+    return res.status(201).send({
+      success: true,
+      updated: false,
+      rating: { ...doc, _id: result.insertedId.toString() },
+    })
+  } catch (error) {
+    console.log("POST /ratings error:", error)
+    res.status(500).send({ success: false, error: "Failed to save rating" })
+  }
+})
+// GET /stats — পাবলিক (হোম পেজের জন্য)
+app.get("/stats", async (req, res) => {
+  const users = await UserCollection.find().toArray()
+  const tuitions = await MentorCollection.find().toArray()
+  const ratings = await RatingCollection.find().toArray()
+
+  const mentors = users.filter((u) => (u.role || "").toLowerCase() === "mentor").length
+  const students = users.filter((u) => (u.role || "").toLowerCase() === "student").length
+
+  const avg =
+    ratings.length > 0
+      ? ratings.reduce((s, r) => s + Number(r.rating || 0), 0) / ratings.length
+      : 0
+
+  res.send({
+    mentors,
+    students,
+    tuitions: tuitions.length,
+    avgRating: Number(avg.toFixed(1)),
+    ratingCount: ratings.length,
+  })
+})
 // ===================== Root =====================
 
 app.get("/", (req, res) => {
