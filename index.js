@@ -44,27 +44,40 @@ function escapeRegex(value) {
 }
 
 
-//jwt
+import { createRemoteJWKSet, jwtVerify } from "jose"
+
+// ---------------- General Token Verify Middleware ----------------
+
+
 const verifyToken = async (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if(!authHeader){
-    return res.status(401).send({msg: "Unauthorized"})
+  const authHeader = req.headers.authorization
+
+  if (!authHeader) {
+    return res.status(401).send({ msg: "Unauthorized" })
   }
 
-  const token = authHeader.splite(" ")[1];
 
-  if(!token){
-    return res.status(404).send({ msg: "Token not found"})
+  const token = authHeader.split(" ")[1]
+
+  if (!token) {
+    return res.status(401).send({ msg: "Token not found" })
   }
 
-  const JWKS = createRemoteJWKSet(new URL());
+  try {
+    const JWKS = createRemoteJWKSet(
+      new URL(`${process.env.CLIENT_URL}/api/auth/jwks`)
+    )
 
-  const {payload} = await jwtVerify(token, JWKS);
+    const { payload } = await jwtVerify(token, JWKS)
 
-
-  console.log(payload)
-  next();
+    console.log(payload)
+    req.user = payload  // ❗ এটা যোগ করতে হবে
+    next()
+  } catch (error) {
+    return res.status(401).send({ msg: "Invalid or expired token" })
+  }
 }
+
 
 
 
