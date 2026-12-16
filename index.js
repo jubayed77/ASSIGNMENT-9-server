@@ -14,7 +14,6 @@ app.use(cors())
 const PORT = process.env.PORT || 8000
 const client = new MongoClient(process.env.MONGODB_URI)
 
-// MongoDB কানেকশন
 export async function connectToMongoDB() {
   try {
     await client.connect()
@@ -28,7 +27,6 @@ export async function connectToMongoDB() {
 const mongoClient = await connectToMongoDB()
 const db = mongoClient.db("mentor-lagbe")
 
-// কালেকশনগুলো
 const MentorCollection = db.collection("mentor-tuition-post")
 const ApplicationCollection = db.collection("tuition-applications")
 const PaymentCollection = db.collection("payments")
@@ -41,8 +39,6 @@ const FREE_STUDENT_BOOKMARK_LIMIT = 2
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
-
-// ─── JWT Verify Middleware ────────────────────
 
 const verifyToken = async (req, res, next) => {
   const authHeader = req.headers.authorization
@@ -69,8 +65,6 @@ const verifyToken = async (req, res, next) => {
     return res.status(401).send({ msg: "Invalid or expired token" })
   }
 }
-
-// ─── Admin Middleware ────────────────────
 
 const verifyAdmin = async (req, res, next) => {
   const authHeader = req.headers.authorization
@@ -105,8 +99,6 @@ const verifyAdmin = async (req, res, next) => {
   }
 }
 
-// ─── Application Filter Helper ─────────────────
-
 async function buildApplicationFilter(query) {
   const { mentorEmail, studentEmail, tuitionId, status, mentorId, studentId } = query
   const filter = {}
@@ -139,8 +131,6 @@ async function buildApplicationFilter(query) {
   return filter
 }
 
-// ===================== Users (Admin only) =====================
-
 app.get("/users", verifyAdmin, async (req, res) => {
   const result = await UserCollection.find().toArray()
   res.send(result)
@@ -161,15 +151,11 @@ app.delete("/users/:id", verifyAdmin, async (req, res) => {
   res.send(result)
 })
 
-// ===================== Mentor Tuition Posts =====================
-
-// পাবলিক: সব টিউশন
 app.get("/mentor-tuition-post", async (req, res) => {
   const result = await MentorCollection.find().toArray()
   res.send(result)
 })
 
-// পাবলিক: একটি টিউশন (Details পেজের জন্য)
 app.get("/mentor-tuition-post/:id", async (req, res) => {
   const result = await MentorCollection.findOne({
     _id: new ObjectId(req.params.id),
@@ -177,7 +163,6 @@ app.get("/mentor-tuition-post/:id", async (req, res) => {
   res.send(result)
 })
 
-// লগইন লাগবে: নতুন টিউশন পোস্ট
 app.post("/mentor-tuition-post", verifyToken, async (req, res) => {
   const mentorEmail =
     req.body.mentorEmail || req.body.tutorEmail || req.user.email
@@ -216,7 +201,6 @@ app.post("/mentor-tuition-post", verifyToken, async (req, res) => {
   res.send(result)
 })
 
-// লগইন লাগবে: টিউশন আপডেট
 app.put("/mentor-tuition-post/:id", verifyToken, async (req, res) => {
   const result = await MentorCollection.updateOne(
     { _id: new ObjectId(req.params.id) },
@@ -225,15 +209,12 @@ app.put("/mentor-tuition-post/:id", verifyToken, async (req, res) => {
   res.send(result)
 })
 
-// লগইন লাগবে: টিউশন ডিলিট
 app.delete("/mentor-tuition-post/:id", verifyToken, async (req, res) => {
   const result = await MentorCollection.deleteOne({
     _id: new ObjectId(req.params.id),
   })
   res.send(result)
 })
-
-// ===================== Bookmarks (Logged-in) =====================
 
 app.post("/bookmarks", verifyToken, async (req, res) => {
   const studentEmail = req.body.studentEmail || req.user.email
@@ -301,8 +282,6 @@ app.delete("/bookmarks", verifyToken, async (req, res) => {
   res.send({ success: true, message: "Bookmark removed" })
 })
 
-// ===================== Applications (Logged-in) =====================
-
 app.post("/tuition-apply", verifyToken, async (req, res) => {
   const data = {
     ...req.body,
@@ -314,7 +293,6 @@ app.post("/tuition-apply", verifyToken, async (req, res) => {
   res.send(result)
 })
 
-// পাবলিক: সব applications (Most Popular count-এর জন্য)
 app.get("/tuition-apply", async (req, res) => {
   const filter = await buildApplicationFilter(req.query)
   const result = await ApplicationCollection.find(filter)
@@ -338,8 +316,6 @@ app.delete("/tuition-apply/:id", verifyToken, async (req, res) => {
   })
   res.send(result)
 })
-
-// ---- Compatibility aliases (/applications) ----
 
 app.post("/applications", verifyToken, async (req, res) => {
   const data = {
@@ -368,8 +344,6 @@ app.put("/applications/:id", verifyToken, async (req, res) => {
   )
   res.send(result)
 })
-
-// ===================== Payments =====================
 
 app.post("/payments/checkout-verify", verifyToken, async (req, res) => {
   const { sessionId } = req.body
@@ -446,15 +420,11 @@ app.get("/payments/my", verifyToken, async (req, res) => {
   res.send({ success: true, payments })
 })
 
-// Admin only: সব পেমেন্ট
 app.get("/payments", verifyAdmin, async (req, res) => {
   const payments = await PaymentCollection.find().sort({ paidAt: -1 }).toArray()
   res.send({ success: true, payments })
 })
 
-// ===================== Ratings =====================
-
-// পাবলিক: সব ratings বা একটি tuition-এর ratings
 app.get("/ratings", async (req, res) => {
   try {
     const tuitionId = String(req.query.tuitionId || "").trim()
@@ -481,7 +451,6 @@ app.get("/ratings", async (req, res) => {
   }
 })
 
-// লগইন লাগবে: rating তৈরি/আপডেট
 app.post("/ratings", verifyToken, async (req, res) => {
   try {
     const { tuitionId, rating, comment, reviewerName, reviewerEmail, reviewerId } =
@@ -495,7 +464,6 @@ app.post("/ratings", verifyToken, async (req, res) => {
     const cleanReviewerEmail =
       typeof reviewerEmail === "string" ? reviewerEmail.trim().toLowerCase() : ""
 
-    // reviewerId — body থেকে, না থাকলে টোকেনের sub/email থেকে
     const cleanReviewerId =
       (typeof reviewerId === "string" && reviewerId.trim()) ||
       req.user?.sub ||
@@ -557,7 +525,6 @@ app.post("/ratings", verifyToken, async (req, res) => {
     res.status(500).send({ success: false, error: "Failed to save rating" })
   }
 })
-// GET /stats — পাবলিক (হোম পেজের জন্য)
 app.get("/stats", async (req, res) => {
   const users = await UserCollection.find().toArray()
   const tuitions = await MentorCollection.find().toArray()
@@ -579,7 +546,6 @@ app.get("/stats", async (req, res) => {
     ratingCount: ratings.length,
   })
 })
-// ===================== Root =====================
 
 app.get("/", (req, res) => {
   res.send({ message: "Server is running fine" })
