@@ -33,7 +33,7 @@ const PaymentCollection = db.collection("payments")
 const UserCollection = db.collection("user")
 const RatingCollection = db.collection("ratings")
 
-const FREE_MENTOR_POST_LIMIT = 16
+const FREE_MENTOR_POST_LIMIT = 2
 const FREE_STUDENT_BOOKMARK_LIMIT = 2
 
 function escapeRegex(value) {
