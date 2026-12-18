@@ -177,9 +177,21 @@ Base URL: `http://localhost:8000`
   "title": "HSC Mathematics Tutor Needed",
   "subject": "Mathematics",
   "classLevel": "HSC",
+  "mode": "Offline",
+  "tuitionType": "Group batch",
+  "location": "Dhaka",
+  "maxStudents": 10,
   "monthlyFee": 5000,
+  "daysPerWeek": 3,
   "classDays": ["Sat", "Mon", "Wed"],
-  "location": "Dhaka"
+  "startTime": "4:00 PM",
+  "endTime": "5:30 PM",
+  "description": "Weekly HSC math tuition for small batches.",
+  "image": "https://example.com/banner.jpg",
+  "category": "Science",
+  "mentorId": "user_123",
+  "mentorName": "John Doe",
+  "mentorEmail": "mentor@gmail.com"
 }
 ```
 
@@ -187,8 +199,10 @@ Base URL: `http://localhost:8000`
 - `title` must be at least 5 characters.
 - `monthlyFee` must be at least `500`.
 - At least one `classDays` item is required.
+- `mentorEmail` is taken from the verified JWT token (client value is not trusted for ownership).
 - New posts are saved with `approvalStatus: "pending"` and `isActive: true`.
 - Free mentors can create up to 2 posts.
+- Saved tuition fields include: `title`, `subject`, `classLevel`, `mode`, `tuitionType`, `location`, `maxStudents`, `monthlyFee`, `daysPerWeek`, `classDays`, `startTime`, `endTime`, `description`, `image`, `category`, `mentorId`, `mentorName`, `mentorEmail`, `tutorEmail`, `approvalStatus`, `isActive`, `createdAt`.
 
 #### Approve/reject a tuition post (admin)
 
